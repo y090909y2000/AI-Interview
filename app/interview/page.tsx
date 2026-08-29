@@ -23,7 +23,7 @@
 //         { type:"result",   feedback, result:{score,strengths,...} }
 // ════════════════════════════════════════════════════════════════════════════
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type {
   AnswerFeedback,
@@ -45,6 +45,11 @@ type Phase = "setup" | "interviewing" | "finished";
 // 快捷題數選項；使用者也能在下面自己輸入任意數字。
 const QUICK_COUNTS = [3, 4, 5, 6, 8];
 
+// localStorage 用來存金鑰的 key 名稱。
+// 注意：localStorage 是「以網域為單位」存在使用者「這一台瀏覽器」，
+// 不會同步到其他裝置，也不會傳到我們的伺服器儲存。
+const KEY_STORAGE = "interviewlab.openai_key";
+
 export default function InterviewPage() {
   // ── 所有 state 一覽 ────────────────────────────────────────────────────
   const [phase, setPhase] = useState<Phase>("setup");
@@ -57,6 +62,40 @@ export default function InterviewPage() {
   const [loading, setLoading] = useState(false); // 等 API 回覆時 = true
   const [error, setError] = useState<string | null>(null);
 
+  // BYOK：使用者自帶的 OpenAI 金鑰。空字串 = 還沒設定。
+  const [apiKey, setApiKey] = useState("");
+  // 金鑰設定面板是否展開
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // ── 一進頁面：從 localStorage 把上次存的金鑰讀回來 ─────────────────────
+  // 為什麼要放在 useEffect？因為 localStorage 只有瀏覽器才有，
+  // 而元件第一次是在「伺服器」被算出來的（SSR），那時候讀會爆。
+  // useEffect 裡的程式只在瀏覽器、畫面掛載後才跑，所以安全。
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(KEY_STORAGE);
+      if (saved) {
+        setApiKey(saved);
+      } else {
+        setSettingsOpen(true); // 沒金鑰 → 自動把設定面板打開提醒使用者
+      }
+    } catch {
+      // 無痕模式 / 瀏覽器封鎖 storage 時會丟例外，忽略即可
+    }
+  }, []);
+
+  // ── 儲存 / 移除金鑰 ─────────────────────────────────────────────────
+  function persistKey(next: string) {
+    const trimmed = next.trim();
+    setApiKey(trimmed);
+    try {
+      if (trimmed) localStorage.setItem(KEY_STORAGE, trimmed);
+      else localStorage.removeItem(KEY_STORAGE);
+    } catch {
+      // 同上，storage 不可用時就只留在記憶體，這次 session 還是能用
+    }
+  }
+
   // ── 共用小工具：呼叫後端 API ─────────────────────────────────────────
   // 傳入「這一輪之後的完整對話」，回傳後端整理好的結果物件。
   async function callInterviewApi(
@@ -64,7 +103,12 @@ export default function InterviewPage() {
   ): Promise<InterviewResponse> {
     const res = await fetch("/api/interview", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        // BYOK：把使用者的金鑰放進自訂 header 帶給後端。
+        // 後端用它去呼叫 OpenAI，用完即丟、不儲存。
+        "x-openai-key": apiKey,
+      },
       body: JSON.stringify({ jobDescription, questionCount, messages: nextMessages }),
     });
     const data = await res.json();
@@ -76,6 +120,12 @@ export default function InterviewPage() {
   // ── 動作 1：開始面試 ─────────────────────────────────────────────────
   async function handleStart() {
     setError(null);
+    // BYOK：沒設定金鑰就先擋下，並把設定面板打開
+    if (!apiKey) {
+      setSettingsOpen(true);
+      setError("請先在右上角「🔑 金鑰」填入你自己的 OpenAI API 金鑰");
+      return;
+    }
     if (jobDescription.trim().length < 10) {
       setError("請先貼上完整一點的職缺描述（至少 10 個字）");
       return;
@@ -169,16 +219,38 @@ export default function InterviewPage() {
 
   return (
     <div className="relative min-h-screen bg-grid">
-      {/* 頂部細長導覽列：回首頁 + 品牌 */}
+      {/* 頂部細長導覽列：回首頁 + 金鑰狀態 + 品牌 */}
       <header className="sticky top-0 z-20 border-b border-border bg-background/80 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-5 py-3.5">
           <Link href="/" className="text-sm text-muted transition hover:text-foreground">
             ← 回首頁
           </Link>
-          <span className="text-sm font-semibold tracking-tight">
-            Interview<span className="text-gradient">Lab</span>
-          </span>
+          <div className="flex items-center gap-3">
+            {/* 金鑰狀態按鈕：點了會展開/收合設定面板 */}
+            <button
+              onClick={() => setSettingsOpen((o) => !o)}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
+                apiKey
+                  ? "border-border bg-card text-muted hover:text-foreground"
+                  : "border-accent/60 bg-accent/15 text-foreground"
+              }`}
+            >
+              🔑 {apiKey ? "金鑰已設定" : "設定金鑰"}
+            </button>
+            <span className="text-sm font-semibold tracking-tight">
+              Interview<span className="text-gradient">Lab</span>
+            </span>
+          </div>
         </div>
+
+        {/* 金鑰設定面板（展開時才出現，貼在導覽列下方） */}
+        {settingsOpen && (
+          <KeyManager
+            apiKey={apiKey}
+            onSave={persistKey}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
       </header>
 
       <main className="mx-auto max-w-3xl px-5 py-10">
@@ -191,6 +263,22 @@ export default function InterviewPage() {
             <p className="mt-2 text-muted">
               貼上你想應徵的職缺描述，選好題數，AI 面試官就會開始出題。
             </p>
+
+            {/* BYOK 提醒：還沒設定金鑰時顯示 */}
+            {!apiKey && (
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="mt-5 flex w-full items-center gap-3 rounded-xl border border-accent/50 bg-accent/10 px-4 py-3 text-left text-sm transition hover:bg-accent/15"
+              >
+                <span className="text-lg">🔑</span>
+                <span>
+                  <span className="font-medium">先設定你的 OpenAI API 金鑰</span>
+                  <span className="block text-muted">
+                    本服務採 BYOK（自帶金鑰）。點這裡展開設定，金鑰只會存在你的瀏覽器。
+                  </span>
+                </span>
+              </button>
+            )}
 
             {/* 職缺描述輸入 */}
             <label className="mt-8 block text-sm font-medium">職缺描述（JD）</label>
@@ -300,6 +388,99 @@ export default function InterviewPage() {
           </section>
         )}
       </main>
+    </div>
+  );
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// <KeyManager> —— BYOK 金鑰設定面板。
+//   - 輸入 / 顯示 / 隱藏 / 儲存 / 移除 使用者自己的 OpenAI 金鑰
+//   - 儲存後由父層寫進 localStorage（persistKey）
+//   本身不碰 localStorage，只透過 onSave 把值往上傳，職責單純好測。
+// ────────────────────────────────────────────────────────────────────────────
+function KeyManager({
+  apiKey,
+  onSave,
+  onClose,
+}: {
+  apiKey: string;
+  onSave: (key: string) => void;
+  onClose: () => void;
+}) {
+  // draft = 輸入框裡「還沒按儲存」的暫存值
+  const [draft, setDraft] = useState(apiKey);
+  const [show, setShow] = useState(false);
+
+  // 外部 apiKey 變了（例如按了移除），同步回輸入框
+  useEffect(() => setDraft(apiKey), [apiKey]);
+
+  return (
+    <div className="border-t border-border bg-card/95 backdrop-blur">
+      <div className="mx-auto max-w-3xl px-5 py-4">
+        <div className="flex items-center justify-between">
+          <p className="text-sm font-semibold">🔑 OpenAI API 金鑰（BYOK）</p>
+          <button
+            onClick={onClose}
+            className="text-xs text-muted transition hover:text-foreground"
+          >
+            收合 ▲
+          </button>
+        </div>
+
+        <p className="mt-1.5 text-xs leading-5 text-muted">
+          本服務不提供金鑰，請使用你自己的。金鑰只會存在「這個瀏覽器」的 localStorage，
+          每次出題時透過你的請求傳給本站 API 代呼叫 OpenAI，我們不會保存它。
+          <a
+            href="https://platform.openai.com/api-keys"
+            target="_blank"
+            rel="noreferrer"
+            className="ml-1 text-accent underline"
+          >
+            前往 OpenAI 取得金鑰 ↗
+          </a>
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            type={show ? "text" : "password"}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="sk-..."
+            autoComplete="off"
+            className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 font-mono text-sm outline-none transition focus:border-accent"
+          />
+          <button
+            onClick={() => setShow((s) => !s)}
+            className="h-10 shrink-0 rounded-lg border border-border px-3 text-xs text-muted transition hover:text-foreground"
+          >
+            {show ? "隱藏" : "顯示"}
+          </button>
+          <button
+            onClick={() => {
+              onSave(draft);
+              onClose();
+            }}
+            className="h-10 shrink-0 rounded-lg bg-gradient-to-r from-accent to-accent-2 px-4 text-sm font-semibold text-white transition hover:opacity-95"
+          >
+            儲存
+          </button>
+          {apiKey && (
+            <button
+              onClick={() => onSave("")}
+              className="h-10 shrink-0 rounded-lg border border-border px-3 text-xs text-red-400 transition hover:border-red-400/60"
+            >
+              移除
+            </button>
+          )}
+        </div>
+
+        {/* 已設定時，只顯示尾碼讓使用者確認是哪把金鑰 */}
+        {apiKey && (
+          <p className="mt-2 text-xs text-muted">
+            目前使用：<span className="font-mono">sk-…{apiKey.slice(-4)}</span>
+          </p>
+        )}
+      </div>
     </div>
   );
 }

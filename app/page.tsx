@@ -68,8 +68,8 @@ const STEPS = [
 
 const FAQ = [
   {
-    q: "需要自己準備 API 金鑰嗎？",
-    a: "這是一個可自架的專案。把 OpenAI 金鑰放進 .env.local 後，功能就會運作。",
+    q: "需要自己準備 OpenAI API 金鑰嗎？",
+    a: "需要。本服務採 BYOK（自帶金鑰）：第一次使用時，在畫面右上角「🔑 金鑰」貼上你自己的 OpenAI 金鑰即可。金鑰只存在你的瀏覽器（localStorage），不會上傳到我們的伺服器保存。",
   },
   {
     q: "會問幾題？可以改嗎？",
@@ -98,7 +98,7 @@ export default function Home() {
           <div className="relative mx-auto max-w-3xl px-6 py-24 text-center sm:py-32">
             <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs text-muted">
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              由 OpenAI 驅動的模擬面試
+              自帶金鑰 · 由 OpenAI 驅動
             </span>
 
             <h1 className="mt-6 text-4xl font-semibold leading-tight tracking-tight sm:text-6xl">
@@ -256,7 +256,7 @@ export default function Home() {
               下一場面試前，先來一輪
             </h2>
             <p className="relative mx-auto mt-4 max-w-md text-muted">
-              不用註冊，貼上職缺就能開始。花十分鐘，把該踩的雷先踩完。
+              不用註冊，帶上你自己的 OpenAI 金鑰、貼上職缺就能開始。
             </p>
             <Link
               href="/interview"

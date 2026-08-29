@@ -5,15 +5,22 @@
 // 那個路徑就變成一支 API endpoint（後端）。這個檔案在 app/api/interview/ 底下，
 // 所以它對應到的網址就是 /api/interview。
 //
-// 為什麼面試邏輯要放後端，不直接在瀏覽器打 OpenAI？
-//   因為 OpenAI 金鑰（OPENAI_API_KEY）是機密。Route Handler 跑在「伺服器」，
-//   可以安全讀 process.env，金鑰永遠不會被送到使用者的瀏覽器。
+// 金鑰模式：BYOK（Bring Your Own Key，自帶金鑰）
+//   本服務「不提供」OpenAI 金鑰，也不從伺服器環境變數讀。
+//   使用者在前端自己輸入金鑰 → 存在他自己的瀏覽器 localStorage →
+//   每次呼叫這支 API 時，用 request header「x-openai-key」把金鑰帶上來。
+//   我們這支 API 只是「代呼叫」OpenAI：拿了金鑰用完就丟，不記錄、不儲存。
+//
+// 為什麼還是要經過我們的後端，而不是瀏覽器直接打 OpenAI？
+//   1. 組 prompt、算進度、防呆解析 JSON 這些邏輯集中在一處比較好維護。
+//   2. 瀏覽器直接跨網域打 OpenAI 會有 CORS 問題，由後端轉一手最單純。
 //
 // 這支 API 做的事（每次請求都重跑一遍）：
 //   1. 讀前端送來的「職缺描述 + 題數 + 目前對話」並驗證
-//   2. 算出使用者「已回答幾題」，決定這一輪要「出題」還是「給總評」
-//   3. 組 system prompt + 對話，呼叫 OpenAI
-//   4. 把 OpenAI 回的 JSON 整理成前端要的固定格式，回傳
+//   2. 從 header 拿使用者的金鑰
+//   3. 算出使用者「已回答幾題」，決定這一輪要「出題」還是「給總評」
+//   4. 組 system prompt + 對話，呼叫 OpenAI
+//   5. 把 OpenAI 回的 JSON 整理成前端要的固定格式，回傳
 // ────────────────────────────────────────────────────────────────────────────
 
 import {
@@ -31,7 +38,7 @@ export const dynamic = "force-dynamic";
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 
 // 要用哪個模型。預設 gpt-4o-mini（便宜、速度快、對這個任務夠用）；
-// 想換模型就去改 .env.local 裡的 OPENAI_MODEL。
+// 這不是機密，所以仍放在環境變數，想換模型改 .env.local 的 OPENAI_MODEL 即可。
 const MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
 
 export async function POST(request: Request) {
@@ -55,12 +62,17 @@ export async function POST(request: Request) {
     return Response.json({ error: "題數請介於 1 到 20 之間" }, { status: 400 });
   }
 
-  // ── 2. 確認伺服器有設定金鑰 ──────────────────────────────────────────
-  const apiKey = process.env.OPENAI_API_KEY;
+  // ── 2. 從 request header 拿使用者自帶的金鑰（BYOK）─────────────────────
+  // 前端會把金鑰放在自訂 header「x-openai-key」。
+  // 這裡不碰 process.env.OPENAI_API_KEY —— 金鑰完全由使用者提供。
+  const apiKey = request.headers.get("x-openai-key")?.trim();
   if (!apiKey) {
     return Response.json(
-      { error: "伺服器沒有設定 OPENAI_API_KEY，請檢查專案根目錄的 .env.local" },
-      { status: 500 },
+      {
+        error:
+          "尚未提供 OpenAI API 金鑰。請點畫面右上角的「🔑 金鑰」，填入你自己的 OpenAI 金鑰後再試。",
+      },
+      { status: 401 }, // 401 = 未授權，前端可據此提示使用者去設定
     );
   }
 
